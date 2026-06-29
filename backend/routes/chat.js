@@ -50,10 +50,26 @@ async function generateText(messages, mode) {
   }
 
   // Convert our messages to Gemini's format
-  const chatHistory = messages.map((m) => ({
-    role: m.role === "assistant" ? "model" : "user",
-    parts: [{ text: m.content }],
-  }));
+  const chatHistory = messages.map((m) => {
+    const parts = [{ text: m.content }];
+    
+    // Check if user attached images
+    if (m.images && m.images.length > 0) {
+      m.images.forEach((dataUrl) => {
+        const match = dataUrl.match(/^data:(image\/\w+);base64,(.*)$/);
+        if (match) {
+          parts.push({
+            inlineData: { mimeType: match[1], data: match[2] },
+          });
+        }
+      });
+    }
+
+    return {
+      role: m.role === "assistant" ? "model" : "user",
+      parts,
+    };
+  });
 
   try {
     const response = await client.models.generateContent({
@@ -148,7 +164,7 @@ async function generateTitle(message) {
 
 // POST /api/chat — Send a message, get AI response
 router.post("/", async (req, res) => {
-  const { conversationId, message, mode = "Home" } = req.body;
+  const { conversationId, message, mode = "Home", images: userImages = [] } = req.body;
 
   if (!message?.trim()) {
     return res.status(400).json({ error: "Message is required." });
@@ -165,11 +181,10 @@ router.post("/", async (req, res) => {
     }
 
     // 2. Save the user's message
-    conversation.messages.push({ role: "user", content: message.trim(), images: [] });
+    conversation.messages.push({ role: "user", content: message.trim(), images: userImages });
 
     // 3. Send full chat history to Gemini for context-aware response
-    const history = conversation.messages.map((m) => ({ role: m.role, content: m.content }));
-    const { text, imagePrompts } = await generateText(history, conversation.mode);
+    const { text, imagePrompts } = await generateText(conversation.messages, conversation.mode);
 
     // 4. Generate images if Gemini thinks the user wants visuals
     let images = [];
@@ -244,6 +259,44 @@ router.delete("/conversations/:id", async (req, res) => {
   } catch (error) {
     console.error("Delete error:", error);
     return res.status(500).json({ error: "Failed to delete." });
+  }
+});
+// POST /api/chat/transcribe — Transcribe base64 audio using Gemini
+router.post("/transcribe", async (req, res) => {
+  const { audio } = req.body;
+  if (!audio) return res.status(400).json({ error: "Audio data is required." });
+
+  try {
+    const client = getAI();
+    if (!client) {
+      return res.status(500).json({ error: "Gemini API key is not configured." });
+    }
+
+    // audio is a data URL: "data:audio/webm;base64,...."
+    const match = audio.match(/^data:(audio\/[\w-]+(?:;codecs=.*?)?);base64,(.*)$/i);
+    if (!match) {
+      return res.status(400).json({ error: "Invalid audio format." });
+    }
+
+    // Strip out codecs part if present, Gemini prefers simple mime types like audio/webm or audio/mp4
+    let mimeType = match[1].split(";")[0];
+    const data = match[2];
+
+    const response = await client.models.generateContent({
+      model: "gemini-3.1-flash-lite", 
+      contents: [{
+        role: "user",
+        parts: [
+          { text: "Transcribe this audio accurately. Return only the raw transcription text, without any additional commentary." },
+          { inlineData: { mimeType, data } }
+        ]
+      }]
+    });
+
+    return res.json({ text: response.text || "" });
+  } catch (error) {
+    console.error("Transcription error:", error);
+    return res.status(500).json({ error: "Failed to transcribe audio." });
   }
 });
 

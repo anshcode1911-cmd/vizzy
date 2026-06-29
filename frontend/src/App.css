@@ -521,8 +521,72 @@
   min-height: 24px;
 }
 
+.image-preview-container {
+  position: relative;
+  display: inline-block;
+  margin: 10px 16px 0;
+}
+
+.image-preview {
+  width: 60px;
+  height: 60px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 2px solid #3f3f46;
+}
+
+.remove-image-btn {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  background: #ef4444;
+  color: white;
+  border: none;
+  border-radius: 50%;
+  width: 20px;
+  height: 20px;
+  font-size: 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .input-box textarea::placeholder {
   color: #4b5563;
+}
+
+.upload-btn, .mic-btn {
+  width: 40px;
+  height: 40px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: #a1a1aa;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.2rem;
+  flex-shrink: 0;
+  transition: all 0.2s;
+  margin-right: 8px;
+}
+
+.upload-btn:hover, .mic-btn:hover {
+  background: #272733;
+  color: #e2e8f0;
+}
+
+@keyframes pulse-red {
+  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+  70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
+
+.mic-btn.listening {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.1);
+  animation: pulse-red 1.5s infinite;
 }
 
 .send-btn {

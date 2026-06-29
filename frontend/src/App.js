@@ -34,10 +34,15 @@ function App() {
   const [input, setInput] = useState("");              // textarea value
   const [loading, setLoading] = useState(false);       // is AI thinking?
   const [lightboxSrc, setLightboxSrc] = useState(null); // enlarged image URL
+  const [selectedImage, setSelectedImage] = useState(null); // attached image preview
+  const [isListening, setIsListening] = useState(false); // is microphone active?
 
   // Refs for auto-scroll and textarea resize
   const chatEndRef = useRef(null);
   const textareaRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
 
   // --- Load conversation list from backend ---
   const loadConversations = useCallback(async () => {
@@ -87,9 +92,12 @@ function App() {
     const msg = (text || input).trim();
     if (!msg || loading) return;
 
+    const attachedImages = selectedImage ? [selectedImage] : [];
+
     // Show user message immediately
-    setMessages((prev) => [...prev, { role: "user", content: msg, images: [] }]);
+    setMessages((prev) => [...prev, { role: "user", content: msg, images: attachedImages }]);
     setInput("");
+    setSelectedImage(null);
     setLoading(true);
 
     // Reset textarea height
@@ -101,6 +109,7 @@ function App() {
         conversationId: activeId,
         message: msg,
         mode,
+        images: attachedImages,
       });
 
       setActiveId(data.conversationId);
@@ -140,6 +149,92 @@ function App() {
   // --- Derived values ---
   const starters = mode === "Home" ? HOME_STARTERS : BIZ_STARTERS;
   const activeConv = conversations.find((c) => c._id === activeId);
+
+  // --- Voice Input (MediaRecorder + Backend Transcription) ---
+  const toggleListening = async () => {
+    if (isListening) {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
+        mediaRecorderRef.current.stop();
+      }
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mediaRecorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = mediaRecorder;
+      audioChunksRef.current = [];
+
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      mediaRecorder.onstop = async () => {
+        setIsListening(false);
+        // Stop all tracks to release microphone
+        stream.getTracks().forEach((track) => track.stop());
+
+        const audioBlob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        if (audioBlob.size === 0) return;
+
+        // Set loading state if you want, but for now we'll just wait for the transcription
+        const reader = new FileReader();
+        reader.readAsDataURL(audioBlob);
+        reader.onloadend = async () => {
+          const base64Audio = reader.result;
+          try {
+            const { data } = await axios.post(`${API}/transcribe`, { audio: base64Audio });
+            if (data.text) {
+               setInput((prev) => prev + (prev && !prev.endsWith(" ") ? " " : "") + data.text.trim());
+            }
+          } catch (err) {
+            console.error("Transcription error:", err);
+            alert("Error transcribing audio.");
+          }
+        };
+      };
+
+      mediaRecorder.start();
+      setIsListening(true);
+
+      // Stop after 10 seconds automatically
+      setTimeout(() => {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
+          mediaRecorderRef.current.stop();
+        }
+      }, 10000);
+
+    } catch (err) {
+      console.error("Microphone access denied or error:", err);
+      alert("Microphone access was denied or is not supported in this environment.");
+    }
+  };
+
+  const handleFileUpload = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+
+    if (file.type.startsWith("image/")) {
+      reader.onload = (evt) => {
+        setSelectedImage(evt.target.result);
+      };
+      reader.onerror = () => alert("Error reading image.");
+      reader.readAsDataURL(file);
+    } else {
+      reader.onload = (evt) => {
+        const text = evt.target.result;
+        setInput((prev) => prev + (prev ? "\n\n" : "") + `--- Content of ${file.name} ---\n${text}\n---`);
+      };
+      reader.onerror = () => alert("Error reading file.");
+      reader.readAsText(file);
+    }
+    // Reset input so the same file can be selected again
+    e.target.value = null;
+  };
 
   // --- Render ---
   return (
@@ -275,6 +370,12 @@ function App() {
         {/* Input bar (fixed at bottom) */}
         <div className="input-area">
           <div className="input-container">
+            {selectedImage && (
+              <div className="image-preview-container">
+                <img src={selectedImage} alt="Preview" className="image-preview" />
+                <button className="remove-image-btn" onClick={() => setSelectedImage(null)}>✕</button>
+              </div>
+            )}
             <div className="input-box">
               <textarea
                 ref={textareaRef}
@@ -284,6 +385,27 @@ function App() {
                 placeholder="Ask Vizzy to create something..."
                 rows={1}
               />
+              <input 
+                type="file" 
+                ref={fileInputRef} 
+                style={{ display: "none" }} 
+                accept=".txt,.md,.csv,.json,.log,.js,.py,.html,.css,image/*"
+                onChange={handleFileUpload} 
+              />
+              <button
+                className={`mic-btn ${isListening ? "listening" : ""}`}
+                onClick={toggleListening}
+                title={isListening ? "Stop listening" : "Start voice input"}
+              >
+                🎤
+              </button>
+              <button
+                className="upload-btn"
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach text file"
+              >
+                📎
+              </button>
               <button
                 className="send-btn"
                 onClick={() => sendMessage()}
